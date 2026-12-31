@@ -24,46 +24,69 @@ jobs:
 
       - name: Ensure Android SDK 34 is available
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "sdk.dir=$SDK_ROOT" > local.properties
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Generate Release Keystore
+        run: |
+          KS_PASS="$(openssl rand -base64 24 | tr -d '/+=')"
+          echo "ASTRA_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          echo "ASTRA_KEY_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          echo "ASTRA_KEYSTORE_PATH=$RUNNER_TEMP/astra-release.jks" >> "$GITHUB_ENV"
+          echo "ASTRA_KEY_ALIAS=astra" >> "$GITHUB_ENV"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/astra-release.jks" \
+            -alias astra \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass "$KS_PASS" \
+            -keypass "$KS_PASS" \
+            -dname "CN=Astra, OU=Personal, O=Astra, L=IN, S=IN, C=IN"
 
       - name: Set up Gradle 8.8
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.8'
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Build Signed Release APK
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Rename APK for release
-        run: cp app/build/outputs/apk/debug/app-debug.apk Astra-v0.1.0-debug.apk
+      - name: Verify APK signature and manifest
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          ls -lh "$APK_PATH"
+          "$SDK_ROOT/build-tools/34.0.0/apksigner" verify --verbose "$APK_PATH"
+          "$SDK_ROOT/build-tools/34.0.0/aapt2" dump badging "$APK_PATH" | head -n 30
+          cp "$APK_PATH" Astra-v0.1.1-release.apk
 
-      - name: Upload Debug APK artifact
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Astra-debug-apk
-          path: Astra-v0.1.0-debug.apk
+          name: Astra-release-apk
+          path: Astra-v0.1.1-release.apk
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0-phase1
-          name: Astra v0.1.0 (Phase 1 Debug APK)
+          tag_name: v0.1.1-phase1
+          name: Astra v0.1.1 (Signed Release APK)
           body: |
-            Phase 1 of **Astra** — Android Jarvis-style voice assistant (`minSdk 26`, `targetSdk 34`).
+            Fixed install compatibility for **Astra** (Phase 1, `minSdk 26`, `targetSdk 34`).
 
-            ### Included in Phase 1
-            - Step-by-step Setup onboarding (Microphone, Notifications, API key with reasons)
-            - Gemini API key encrypted with Android Keystore (`AES-256-GCM`)
-            - Real-time bidirectional voice chat via Gemini Live API (`gemini-live-1`, `BidiGenerateContent` `v1beta`)
-            - Hinglish / English (India) / Hindi replies, Calm / Witty / Brief personalities, voice presets
-            - Animated audio-reactive glowing orb, live captions, always-visible **STOP** button, and public text chat bar
-            - Editable model name in Settings
+            ### What changed in v0.1.1
+            - Switched from debug APK to a **signed, non-debuggable Release APK** (`v1` + `v2` + `v3` APK signing)
+            - Added adaptive launcher icons (`ic_launcher` / `ic_launcher_round`)
+            - Verified with `apksigner verify` and `aapt2 dump badging` during CI build
+            - Bumped `versionCode` to `2` (`0.1.1`)
 
-            > Note: Debug APK for testing. Paste your own Gemini API key from Google AI Studio during Setup.
-          files: Astra-v0.1.0-debug.apk
+            ### Install notes
+            - Uninstall any earlier Astra build first if present.
+            - Enable **Install unknown apps** for your browser / Files app when prompted.
+            - On Samsung devices, temporarily check **Auto Blocker** if installation is blocked.
+          files: Astra-v0.1.1-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
