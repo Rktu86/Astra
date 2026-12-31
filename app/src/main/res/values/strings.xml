@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Astra</string>
+    <string name="wake_word">Hey Astra</string>
+</resources>
